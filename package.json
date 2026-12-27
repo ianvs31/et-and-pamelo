@@ -1,0 +1,11 @@
+{
+  "name": "et-and-pamelo",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-gallery.cjs",
+    "test": "node --test scripts/*.test.cjs"
+  },
+  "dependencies": {
+    "sharp": "0.34.5"
+  }
+}
