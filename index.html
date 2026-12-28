@@ -4,8 +4,6 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>E.T. and Pomelo</title>
-    <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
-    <link rel="preconnect" href="https://unpkg.com">
     <link rel="stylesheet" href="./assets/styles.css">
     <style>
       /* 极简统一尺寸：图片/视频/模型一致展示区域 */
@@ -41,8 +39,9 @@
       }
       /* 进入聚焦模式时让网格淡出但仍可见两侧 */
       .gallery-container.dim { opacity: 0.35; transition: opacity 220ms ease; }
-      /* 首屏引导时先隐藏网格 */
-      .gallery-container.hidden { opacity: 0; transition: opacity 300ms ease; }
+      /* 引导动画覆盖已在加载的画廊 */
+      #splash { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #fff; z-index: 60; }
+      #splash img { width: min(60vw, 520px); height: auto; }
 
       /* 全屏聚焦层（左右半屏为切换区域）；背景透明，使用自带渐隐背板 */
       .lightbox { position: fixed; inset: 0; background: transparent; display: none; align-items: center; justify-content: center; z-index: 40; }
@@ -71,7 +70,10 @@
     </style>
   </head>
   <body>
-    <main class="gallery-container hidden">
+    <div id="splash">
+      <img src="./models/previews/eating-pamelo.jpeg.webp" alt="" fetchpriority="high">
+    </div>
+    <main class="gallery-container">
       <div id="grid" class="gallery-grid"></div>
     </main>
 
@@ -104,44 +106,32 @@
         }
       }, { threshold: 0.15, rootMargin: '0px 0px -10% 0px' });
 
-      // 首屏引导：展示 eating-pamelo.jpeg，放大渐隐后再展示列表
-      function runSplashThenRender() {
-        const container = document.querySelector('.gallery-container');
-        const splash = document.createElement('div');
-        splash.id = 'splash';
-        splash.style.position = 'fixed';
-        splash.style.inset = '0';
-        splash.style.background = '#ffffff';
-        splash.style.display = 'flex';
-        splash.style.alignItems = 'center';
-        splash.style.justifyContent = 'center';
-        splash.style.zIndex = '60';
-        const img = document.createElement('img');
-        img.src = './models/pictures/eating-pamelo.jpeg';
-        img.alt = '';
-        img.style.width = 'min(60vw, 520px)';
-        img.style.height = 'auto';
-        splash.appendChild(img);
-        document.body.appendChild(splash);
-
+      function runSplash() {
+        const splash = document.getElementById('splash');
+        const img = splash.querySelector('img');
+        const finish = () => {
+          clearTimeout(timeout);
+          splash.remove();
+        };
+        const timeout = setTimeout(finish, 2400);
         const start = () => {
-          const anim = img.animate([
+          if (!splash.isConnected) return;
+          img.animate([
             { transform: 'scale(1)', opacity: 1 },
             { transform: 'scale(2)', opacity: 0 }
           ], { duration: 1200, delay: 300, easing: 'ease', fill: 'forwards' });
-          anim.onfinish = () => {
-            splash.remove();
-            container.classList.remove('hidden');
-            loadAndRender();
-          };
+          splash.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 600, delay: 900, fill: 'forwards'
+          }).onfinish = finish;
         };
-        if (img.decode) {
-          img.decode().then(start).catch(start);
-        } else {
-          img.onload = start; img.onerror = start;
-        }
-        // 最长等待兜底
-        setTimeout(() => { if (document.body.contains(splash)) start(); }, 2400);
+        // 静态预览或构建未生成缩略图时，沿用原开场图。
+        const fallback = () => {
+          img.onerror = finish;
+          img.src = './models/pictures/eating-pamelo.jpeg';
+        };
+        img.onload = start;
+        img.onerror = fallback;
+        if (img.complete) img.naturalWidth ? start() : fallback();
       }
 
       function inferType(src, declared) {
@@ -153,14 +143,35 @@
         return 'model';
       }
 
-      function createMediaElement(item) {
+      function createMediaElement(item, { fullSize = false, priority = false } = {}) {
         const kind = inferType(item.src, item.type);
         if (kind === 'image') {
           const img = document.createElement('img');
-          img.src = item.src;
-          img.loading = 'lazy';
+          img.loading = fullSize || priority ? 'eager' : 'lazy';
+          if (fullSize || priority) img.fetchPriority = 'high';
           img.decoding = 'async';
           img.className = 'media';
+          img.alt = item.title || '';
+          const preview = item.processedSrc || item.src;
+          if (preview !== item.src) {
+            img.onerror = () => {
+              img.onerror = null;
+              img.src = item.src;
+            };
+            if (fullSize) {
+              // 先复用网格预览图，原图解码完成后再替换，慢网下也能直接翻页。
+              img.style.width = '100%';
+              const original = new Image();
+              original.fetchPriority = 'high';
+              original.src = item.src;
+              original.decode().then(() => {
+                if (!img.isConnected) return;
+                img.onerror = null;
+                img.src = item.src;
+              }).catch(() => { /* 原图不可用时保留预览 */ });
+            }
+          }
+          img.src = preview;
           return img;
         }
         if (kind === 'video') {
@@ -173,6 +184,14 @@
           video.preload = 'metadata';
           video.className = 'media';
           return video;
+        }
+        // 纯图片画廊无需下载 3D 查看器。
+        if (!document.getElementById('model-viewer-script')) {
+          const script = document.createElement('script');
+          script.id = 'model-viewer-script';
+          script.type = 'module';
+          script.src = 'https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js';
+          document.head.appendChild(script);
         }
         const mv = document.createElement('model-viewer');
         mv.setAttribute('src', item.src);
@@ -198,7 +217,7 @@
         host.innerHTML = '';
         const card = document.createElement('div');
         card.className = 'lb-card';
-        const el = createMediaElement(currentList[currentIndex]);
+        const el = createMediaElement(currentList[currentIndex], { fullSize: true });
         card.appendChild(el);
         host.appendChild(card);
         document.querySelector('.gallery-container')?.classList.add('dim');
@@ -238,7 +257,7 @@
 
         // 准备下一张卡片元素（与当前卡片并存，实现同时进出）
         const nextIndex = (currentIndex + delta + currentList.length) % currentList.length;
-        const nextEl = createMediaElement(currentList[nextIndex]);
+        const nextEl = createMediaElement(currentList[nextIndex], { fullSize: true });
         const nextCard = document.createElement('div');
         nextCard.className = 'lb-card';
         nextCard.style.position = 'absolute';
@@ -418,7 +437,7 @@
             wrap.style.setProperty('--rot', rot.toFixed(2) + 'deg');
             wrap.style.setProperty('--tx', tx.toFixed(1) + 'px');
             wrap.style.setProperty('--ty', ty.toFixed(1) + 'px');
-            const el = createMediaElement(item);
+            const el = createMediaElement(item, { priority: grid.childElementCount < 3 });
             wrap.appendChild(el);
             grid.appendChild(wrap);
             inviewObserver.observe(wrap);
@@ -444,8 +463,9 @@
           // 静默失败（极简页面不显示文案）
         }
       }
-      // 先跑首屏引导，再加载列表
-      runSplashThenRender();
+      // 开场和列表并行加载。
+      runSplash();
+      loadAndRender();
 
       // 左右点击区域与手势
       const zoneLeft = document.getElementById('zoneLeft');

@@ -67,17 +67,32 @@ test('publish PNG and JPEG without changing sources, history, order or hidden it
   await save('models/manifest.json', JSON.stringify({ models: entries }));
   await save(entries[0].src, input);
   await save(entries[1].src, await sharp(input).jpeg().toBuffer());
-  for (const e of entries.slice(2)) await save(e.src, 'untouched');
+  const legacy = await sharp(input).resize(1024, 768).jpeg().toBuffer();
+  await save(entries[2].src, legacy);
+  for (const e of entries.slice(3)) await save(e.src, 'untouched');
   assert.equal(await build(root), 2);
   const result = JSON.parse(await fs.readFile(path.join(root, 'dist/models/manifest.json'))).models;
   assert.deepEqual(
     entries.map((e) => e.id),
     result.map((e) => e.id),
   );
-  assert.deepEqual(result.slice(2), entries.slice(2));
+  assert.deepEqual(result.slice(3), entries.slice(3));
   assert.deepEqual(await fs.readFile(path.join(root, entries[0].src)), input);
   assert.equal(result[1].src, entries[1].src + '.white.png');
-  for (const e of result.slice(0, 2)) await verify(path.join(root, 'dist', e.src));
-  for (const e of result.slice(2))
+  assert.equal(result[2].src, entries[2].src);
+  assert.deepEqual(await fs.readFile(path.join(root, 'dist', result[2].src)), legacy);
+  for (const e of result.slice(0, 3)) {
+    const full = path.join(root, 'dist', e.src);
+    const preview = path.join(root, 'dist', e.processedSrc);
+    const meta = await sharp(preview).metadata();
+    assert.equal(meta.format, 'webp');
+    assert.ok(Math.max(meta.width, meta.height) <= 768);
+    assert.ok((await fs.stat(preview)).size < (await fs.stat(full)).size);
+    if (e !== result[2]) {
+      await verify(full);
+      await verify(preview);
+    }
+  }
+  for (const e of result.slice(3))
     assert.equal(await fs.readFile(path.join(root, 'dist', e.src), 'utf8'), 'untouched');
 });
